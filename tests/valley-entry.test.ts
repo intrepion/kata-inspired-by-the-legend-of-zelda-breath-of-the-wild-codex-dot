@@ -2,7 +2,7 @@
 import { expect, test, vi } from "vitest";
 import { Game, initialState } from "../src/game";
 import { SAVE_KEY, encodeSave } from "../src/save";
-import { HEART, height } from "../src/world";
+import { BEACONS, ENEMIES, HEART, LOOKOUT, height } from "../src/world";
 
 const gpu = vi.hoisted(() => ({ render: vi.fn(), size: vi.fn(), ratio: vi.fn() }));
 vi.mock("three", async (actual) => ({
@@ -70,6 +70,8 @@ test("the valley continues a saved journey, completes the spire, and resets only
     };
     expect(id("begin").textContent).toContain("Continue journey");
     key("Escape");
+    click("menu");
+    document.querySelector<HTMLButtonElement>('[data-action="attack"]')!.click();
     expect(id("overlay").classList.contains("hidden")).toBe(false);
     pointer(canvas, "pointerdown", 0);
     expect(canvas.setPointerCapture).not.toHaveBeenCalled();
@@ -103,11 +105,17 @@ test("the valley continues a saved journey, completes the spire, and resets only
     expect(id("panel").textContent).toContain("The valeawakens");
     expect(JSON.parse(localStorage.getItem(SAVE_KEY)!).state.completed).toBe(true);
     expect(gpu.render).toHaveBeenCalled();
+    document.querySelector<HTMLButtonElement>('[data-objective="3"]')!.click();
+    advance();expect(id("quest-detail").textContent).toContain("The wind has found its home");
     click("continue");
     click("sound");
     expect(id("sound").getAttribute("aria-label")).toBe("Enable sound");
     key("Escape");
     expect(id("panel").textContent).toContain("WAYFARER'S FIELD GUIDE");
+    key("Tab");
+    expect(document.activeElement?.id).toBe("new");
+    key("Tab");
+    expect(document.activeElement?.id).toBe("resume");
     key("Tab", "keydown", false, true);
     expect(document.activeElement?.id).toBe("new");
     click("new"); click("cancel");
@@ -117,6 +125,48 @@ test("the valley continues a saved journey, completes the spire, and resets only
     expect(id("quest-title").textContent).toBe("Meadow Offering");
     expect(JSON.parse(localStorage.getItem(SAVE_KEY)!).state.completed).toBe(false);
 
+    const instance = update.mock.instances[0];
+    function moveTo(point: {x:number;z:number}) {
+      Object.assign(instance.state, {...point, y:height(point.x, point.z),vy:0});
+      instance.gliding = false;
+    }
+    const setObjective=(n:number)=>document.querySelector<HTMLButtonElement>('[data-objective="'+n+'"]')!.click();
+    setObjective(4);advance();
+    expect(id("quest-detail").textContent).toContain("Climb the vertical wall");
+    setObjective(3);advance();
+    expect(id("quest-detail").textContent).toContain("Restore all three currents");
+    setObjective(2);advance();
+    expect(id("quest-detail").textContent).toContain("Quiet the three stone sentinels");
+    moveTo(BEACONS[0]);
+    expect(instance.state.beacons[0]).toBe(false);
+    Object.assign(instance.state,{collected:[0,1,2,3,4],shards:5});
+    key("KeyE");advance();
+    expect(id("quest-title").textContent).toBe("Wind Observatory");
+    Object.assign(instance.state,{beacons:[true,true,false],dials:[0,1,2],defeated:[0,1,2]});
+    moveTo(BEACONS[2]);
+    key("KeyE");advance();
+    expect(id("quest-title").textContent).toBe("The Heartspire");
+
+    moveTo({x:LOOKOUT.x,z:LOOKOUT.z+LOOKOUT.radius+1});
+    instance.update(.18,{x:0,z:-1,sprint:false});advance();
+    expect(id("motion").textContent).toContain("CLIMBING");
+    key("KeyC");
+    expect(instance.climbing).toBeNull();
+    moveTo({x:ENEMIES[0].x,z:ENEMIES[0].z+1});
+    instance.state.defeated = [];instance.enemies[0].health=3;
+    instance.update(.1,{x:0,z:0,sprint:false});advance();
+    expect(instance.enemies[0].phase).toBe("warning");
+    instance.damage(1);advance();
+    expect(id("hearts").textContent).toBe("♥♥♥♥♡");
+    instance.recover();
+    moveTo({x:0,z:72});
+
+    const beforeAutosave = localStorage.getItem(SAVE_KEY);
+    now += 2050;
+    advance();
+    expect(localStorage.getItem(SAVE_KEY)).not.toBe(beforeAutosave);
+    window.dispatchEvent(new Event("resize"));
+    expect(gpu.size).toHaveBeenCalled();
     key("ArrowRight"); key("ArrowUp"); key("ShiftRight");
     advance();
     expect(update.mock.calls.at(-1)![1].sprint).toBe(true);
@@ -136,13 +186,18 @@ test("the valley continues a saved journey, completes the spire, and resets only
     key("KeyF", "keydown", true);
     key("KeyC");
     document.querySelector<HTMLButtonElement>('[data-action="attack"]')!.click();
-    click("menu"); click("resume");
+    click("menu");
+    key("KeyE");
+    expect(id("overlay").classList.contains("hidden")).toBe(false);
+    key("Escape");
+    expect(id("overlay").classList.contains("hidden")).toBe(true);
     window.dispatchEvent(new Event("blur"));
     expect(id("overlay").classList.contains("hidden")).toBe(false);
     click("resume");
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("Full", "QuotaExceededError"); });
     hidden.mockReturnValue(true);
     document.dispatchEvent(new Event("visibilitychange"));
+    advance();
     expect(id("save-status").textContent).toContain("Storage unavailable");
     expect(id("overlay").classList.contains("hidden")).toBe(false);
   } finally {
